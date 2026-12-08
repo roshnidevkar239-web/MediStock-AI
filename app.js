@@ -912,7 +912,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function getFacilityScopedItems() {
@@ -2016,7 +2017,12 @@
   function restockItem(id, amount) {
     const item = inventory.find((i) => i.id === id);
     if (!item) return;
-    item.stock += amount;
+    const safeAmount = Number(amount);
+    if (!Number.isSafeInteger(safeAmount) || safeAmount <= 0 || safeAmount > 50000) {
+      showToast("Enter a valid restock quantity between 1 and 50,000.");
+      return;
+    }
+    item.stock = Math.min(1000000, item.stock + safeAmount);
     renderAll();
     showToast(`Added +${amount} ${item.unit} to ${item.name} (Simulated).`);
   }
@@ -2171,19 +2177,55 @@
     document.getElementById("modal-cancel-btn").addEventListener("click", closeModal);
     document.getElementById("add-medicine-form").addEventListener("submit", (e) => {
       e.preventDefault();
+      const nameInput = document.getElementById("new-name");
+      const skuInput = document.getElementById("new-sku");
+      const batchInput = document.getElementById("new-batch");
+      const stockInput = document.getElementById("new-stock");
+      const reorderInput = document.getElementById("new-reorder");
+      const dailyInput = document.getElementById("new-daily-usage");
+      const expiryInput = document.getElementById("new-expiry");
+      const name = nameInput.value.trim();
+      const sku = skuInput.value.trim();
+      const batch = batchInput.value.trim();
+      const stockValue = Number(stockInput.value);
+      const reorderValue = Number(reorderInput.value);
+      const dailyValue = Number(dailyInput.value);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const expiryDate = new Date(`${expiryInput.value}T00:00:00`);
+      if (!name || name.length > 100 || !sku || sku.length > 40 || !batch || batch.length > 40) {
+        showToast("Enter valid medicine, SKU and batch details (maximum 100/40/40 characters).");
+        return;
+      }
+      if (inventory.some((item) => item.sku.toLowerCase() === sku.toLowerCase())) {
+        showToast("That SKU already exists. Please use a unique SKU.");
+        skuInput.focus();
+        return;
+      }
+      if (!Number.isInteger(stockValue) || stockValue < 0 || stockValue > 50000 ||
+          !Number.isInteger(reorderValue) || reorderValue < 1 || reorderValue > 50000 ||
+          !Number.isInteger(dailyValue) || dailyValue < 1 || dailyValue > 50000) {
+        showToast("Stock, reorder level and daily usage must be whole numbers between the allowed limits.");
+        return;
+      }
+      if (!expiryInput.value || Number.isNaN(expiryDate.getTime()) || expiryDate < today) {
+        showToast("Choose a valid expiry date that is today or later.");
+        expiryInput.focus();
+        return;
+      }
       const nextId = inventory.reduce((max, item) => Math.max(max, item.id), 0) + 1;
-      const dailyAvg = Math.max(1, parseInt(document.getElementById("new-daily-usage").value, 10) || 10);
+      const dailyAvg = dailyValue;
       const newItem = {
         id: nextId,
-        name: document.getElementById("new-name").value.trim(),
-        sku: document.getElementById("new-sku").value.trim(),
-        batch: document.getElementById("new-batch").value.trim(),
+        name,
+        sku,
+        batch,
         category: document.getElementById("new-category").value,
         facilityId: document.getElementById("new-facility").value,
-        stock: Math.max(0, parseInt(document.getElementById("new-stock").value, 10) || 0),
-        reorderLevel: Math.max(1, parseInt(document.getElementById("new-reorder").value, 10) || 1),
+        stock: stockValue,
+        reorderLevel: reorderValue,
         unit: document.getElementById("new-unit").value.trim() || "units",
-        expiryDate: document.getElementById("new-expiry").value,
+        expiryDate: expiryInput.value,
         dailyUsageHistory: [
           Math.max(1, dailyAvg - 1),
           dailyAvg,
@@ -2252,13 +2294,24 @@
     `;
 
     el.modal.hidden = false;
-    document.getElementById("proposal-authorize-btn").addEventListener("click", () => {
+    const authorizeBtn = document.getElementById("proposal-authorize-btn");
+    const declineBtn = document.getElementById("proposal-decline-btn");
+    const isPending = p.status === "Pending Authorization";
+    authorizeBtn.disabled = !isPending;
+    declineBtn.disabled = !isPending;
+    if (!isPending) {
+      authorizeBtn.title = "This proposal has already been reviewed.";
+      declineBtn.title = "This proposal has already been reviewed.";
+    }
+    authorizeBtn.addEventListener("click", () => {
+      if (proposalStatuses[p.id] && proposalStatuses[p.id] !== "Pending Authorization") return;
       proposalStatuses[p.id] = "Authorized";
       closeModal();
       renderAll();
       showToast(`Authorized transfer proposal (${p.transferQty} ${p.unit} to ${p.targetFacility.name}).`);
     });
-    document.getElementById("proposal-decline-btn").addEventListener("click", () => {
+    declineBtn.addEventListener("click", () => {
+      if (proposalStatuses[p.id] && proposalStatuses[p.id] !== "Pending Authorization") return;
       proposalStatuses[p.id] = "Declined";
       closeModal();
       renderAll();
